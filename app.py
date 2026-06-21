@@ -1,26 +1,40 @@
 import streamlit as st
 import mysql.connector
 import pandas as pd
+from urllib.parse import urlparse
+import numpy as np
 
-# ================= DATABASE =================
-DB_CONFIG = {
-    "host": "localhost",
-    "user": "root",
-    "password": "Faatima@7777",
-    "database": "book_center_db"
-}
-
-def get_conn():
-    return mysql.connector.connect(**DB_CONFIG)
-
+# ================= PAGE CONFIG =================
 st.set_page_config(page_title="📚 Book Center System", layout="wide")
 
-# ================= SAFE CONVERTERS =================
+# ================= DATABASE (RAILWAY READY) =================
+def get_conn():
+    try:
+        url = st.secrets["mysql://root:vMwROQKsBFjqJAETPGsbaYOkgXevuzGS@trolley.proxy.rlwy.net:21939/railway"]
+        result = urlparse(url)
+
+        conn = mysql.connector.connect(
+            host=trolley.proxy.rlwy.net,
+            user=root,
+            password=vMwROQKsBFjqJAETPGsbaYOkgXevuzGS,
+            database="railway",
+            port=21939,
+            connection_timeout=10
+        )
+        return conn
+
+    except Exception as e:
+        st.error(f"❌ Database connection failed: {e}")
+        st.stop()
+
+
+# ================= SAFE HELPERS =================
 def safe_int(x):
     try:
         return int(x)
     except:
         return 0
+
 
 def safe_float(x):
     try:
@@ -29,9 +43,34 @@ def safe_float(x):
         return 0.0
 
 
-# FIX: convert pandas/numpy int64 safely
 def clean_id(x):
-    return int(x) if x is not None else 0
+    try:
+        if x is None:
+            return 0
+        if isinstance(x, (np.integer, np.int64)):
+            return int(x)
+        if pd.isna(x):
+            return 0
+        return int(x)
+    except:
+        return 0
+
+
+# ================= CACHED LOADERS =================
+@st.cache_data(ttl=10)
+def load_books():
+    conn = get_conn()
+    df = pd.read_sql("SELECT * FROM books", conn)
+    conn.close()
+    return df
+
+
+@st.cache_data(ttl=10)
+def load_users():
+    conn = get_conn()
+    df = pd.read_sql("SELECT * FROM users", conn)
+    conn.close()
+    return df
 
 
 # ================= LOGIN =================
@@ -89,30 +128,24 @@ else:
 
     st.title(f"📊 Dashboard - {role}")
 
-    # =========================================================
-    # ======================= ADMIN ===========================
-    # =========================================================
+    # ================= ADMIN =================
     if role == "Admin":
 
-        menu = st.selectbox(
-            "Admin Menu",
-            ["Books", "Edit Books", "Users", "Add User", "Sales"]
-        )
+        menu = st.selectbox("Admin Menu",
+                            ["Books", "Edit Books", "Users", "Add User", "Sales"])
+
+        books = load_books()
+        users = load_users()
 
         conn = get_conn()
-
-        books = pd.read_sql("SELECT * FROM books", conn)
-        users = pd.read_sql("SELECT * FROM users", conn)
-
         supervisors = pd.read_sql("""
             SELECT user_id, full_name
             FROM users
             WHERE role='Supervisor'
         """, conn)
-
         conn.close()
 
-        # ================= BOOKS =================
+        # ========== BOOKS ==========
         if menu == "Books":
 
             st.subheader("📚 Inventory")
@@ -147,15 +180,13 @@ else:
                 st.success("Book Added")
                 st.rerun()
 
-        # ================= EDIT / DELETE BOOKS =================
+        # ========== EDIT ==========
         elif menu == "Edit Books":
 
             st.subheader("✏️ Manage Books")
 
-            if books.empty:
-                st.warning("No books available")
+            if not books.empty:
 
-            else:
                 book_name = st.selectbox("Select Book", books["book_name"])
                 selected = books[books["book_name"] == book_name].iloc[0]
 
@@ -168,7 +199,6 @@ else:
 
                 c1, c2 = st.columns(2)
 
-                # UPDATE BOOK
                 if c1.button("Update Book"):
 
                     conn = get_conn()
@@ -195,7 +225,6 @@ else:
                     st.success("Book Updated")
                     st.rerun()
 
-                # DELETE BOOK (FIXED)
                 if c2.button("Delete Book"):
 
                     conn = get_conn()
@@ -203,45 +232,38 @@ else:
 
                     book_id = clean_id(selected["book_id"])
 
-                    # FIX: delete dependent sales first
                     cur.execute("DELETE FROM sales WHERE book_id=%s", (book_id,))
                     cur.execute("DELETE FROM books WHERE book_id=%s", (book_id,))
 
                     conn.commit()
                     conn.close()
 
-                    st.success("Book Deleted Successfully")
+                    st.success("Book Deleted")
                     st.rerun()
 
-        # ================= USERS =================
+        # ========== USERS ==========
         elif menu == "Users":
 
-            st.subheader("👥 All Users")
+            st.subheader("👥 Users")
+            st.dataframe(users)
 
-            if users.empty:
-                st.warning("No users available")
-            else:
-                st.dataframe(users, use_container_width=True)
-
-        # ================= ADD USER (FIXED FEATURE) =================
+        # ========== ADD USER ==========
         elif menu == "Add User":
 
-            st.subheader("➕ Add User (Employee / Supervisor)")
+            st.subheader("➕ Add User")
 
             name = st.text_input("Full Name")
             username = st.text_input("Username")
             password = st.text_input("Password", type="password")
-
             role_selected = st.selectbox("Role", ["Employee", "Supervisor"])
 
             supervisor_id = None
 
-            if role_selected == "Employee":
-                if not supervisors.empty:
-                    sup_name = st.selectbox("Assign Supervisor", supervisors["full_name"])
-                    supervisor_id = clean_id(
-                        supervisors[supervisors["full_name"] == sup_name]["user_id"].values[0]
-                    )
+            if role_selected == "Employee" and not supervisors.empty:
+                sup_name = st.selectbox("Assign Supervisor", supervisors["full_name"])
+                supervisor_id = clean_id(
+                    supervisors[supervisors["full_name"] == sup_name]["user_id"].values[0]
+                )
 
             if st.button("Create User"):
 
@@ -256,7 +278,6 @@ else:
                 conn.commit()
                 user_id = clean_id(cur.lastrowid)
 
-                # assign only if employee
                 if role_selected == "Employee" and supervisor_id:
                     cur.execute("""
                         INSERT INTO employee_supervisor (employee_id, supervisor_id)
@@ -266,69 +287,49 @@ else:
                 conn.commit()
                 conn.close()
 
-                st.success("User Created Successfully")
+                st.success("User Created")
                 st.rerun()
 
-        # ================= SALES =================
+        # ========== SALES ==========
         elif menu == "Sales":
 
             conn = get_conn()
-
             sales = pd.read_sql("""
-                SELECT s.sale_id,
-                       b.book_name,
-                       c.customer_name,
-                       s.quantity,
-                       s.total_amount,
-                       s.sale_date
+                SELECT s.sale_id, b.book_name, c.customer_name,
+                       s.quantity, s.total_amount, s.sale_date
                 FROM sales s
                 JOIN books b ON s.book_id=b.book_id
                 JOIN customers c ON s.customer_id=c.customer_id
             """, conn)
-
             conn.close()
 
-            st.subheader("💰 Sales Dashboard")
+            st.dataframe(sales)
 
-            if sales.empty:
-                st.warning("No sales found")
-            else:
-                st.dataframe(sales, use_container_width=True)
 
-            col1, col2 = st.columns(2)
-            col1.metric("Total Sales", len(sales))
-            col2.metric("Revenue", sales["total_amount"].sum() if not sales.empty else 0)
-
-    # =========================================================
-    # ===================== EMPLOYEE ==========================
-    # =========================================================
+    # ================= EMPLOYEE =================
     elif role == "Employee":
 
         st.subheader("🛒 Sell Books")
 
-        conn = get_conn()
-        books = pd.read_sql("SELECT * FROM books", conn)
-        conn.close()
+        books = load_books()
 
-        if books.empty:
-            st.warning("No books available")
-        else:
+        if not books.empty:
 
             book = st.selectbox("Book", books["book_name"])
             customer_name = st.text_input("Customer Name")
             qty = st.number_input("Quantity", min_value=1)
 
-            book_row = books[books["book_name"] == book].iloc[0]
+            row = books[books["book_name"] == book].iloc[0]
 
-            book_id = clean_id(book_row["book_id"])
-            price = safe_float(book_row["price"])
-            stock = clean_id(book_row["stock_quantity"])
+            book_id = clean_id(row["book_id"])
+            price = safe_float(row["price"])
+            stock = clean_id(row["stock_quantity"])
 
             total = price * qty
 
-            st.info(f"Price: {price} | Stock: {stock} | Total: {total}")
+            st.info(f"Total: {total}")
 
-            if qty <= stock and st.button("Sell Book"):
+            if st.button("Sell Book") and qty <= stock:
 
                 conn = get_conn()
                 cur = conn.cursor()
@@ -359,78 +360,11 @@ else:
                 cur.execute("""
                     UPDATE books
                     SET stock_quantity = stock_quantity - %s
-                    WHERE book_id = %s
+                    WHERE book_id=%s
                 """, (qty, book_id))
 
                 conn.commit()
                 conn.close()
 
-                st.success("Sale Completed 🎉")
+                st.success("Sale Completed")
                 st.rerun()
-
-            elif qty > stock:
-                st.error("Not enough stock")
-
-    # =========================================================
-    # ==================== SUPERVISOR =========================
-    # =========================================================
-    elif role == "Supervisor":
-
-        st.subheader("👨‍💼 Supervisor Dashboard")
-
-        conn = get_conn()
-
-        employees = pd.read_sql("""
-            SELECT u.user_id, u.full_name, u.username
-            FROM users u
-            JOIN employee_supervisor es
-                ON u.user_id=es.employee_id
-            WHERE es.supervisor_id=%s
-        """, conn, params=(clean_id(user["user_id"]),))
-
-        books = pd.read_sql("SELECT * FROM books", conn)
-
-        sales = pd.read_sql("""
-            SELECT s.sale_id,
-                   b.book_name,
-                   u.full_name AS employee,
-                   c.customer_name,
-                   s.quantity,
-                   s.total_amount
-            FROM sales s
-            JOIN books b ON s.book_id=b.book_id
-            JOIN users u ON s.sold_by=u.user_id
-            JOIN customers c ON s.customer_id=c.customer_id
-            WHERE s.sold_by IN (
-                SELECT employee_id
-                FROM employee_supervisor
-                WHERE supervisor_id=%s
-            )
-        """, conn, params=(clean_id(user["user_id"]),))
-
-        conn.close()
-
-        st.markdown("### 👥 My Team")
-
-        if employees.empty:
-            st.warning("No employees assigned yet")
-        else:
-            st.dataframe(employees, use_container_width=True)
-
-        st.markdown("### 📚 Inventory")
-
-        if books.empty:
-            st.warning("No books available")
-        else:
-            st.dataframe(books, use_container_width=True)
-
-        st.markdown("### 💰 Team Sales")
-
-        if sales.empty:
-            st.warning("No sales yet")
-        else:
-            st.dataframe(sales, use_container_width=True)
-
-        col1, col2 = st.columns(2)
-        col1.metric("Total Sales", len(sales))
-        col2.metric("Revenue", sales["total_amount"].sum() if not sales.empty else 0)
