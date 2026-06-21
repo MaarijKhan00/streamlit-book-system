@@ -10,7 +10,7 @@ st.set_page_config(page_title="📚 Book Center System", layout="wide")
 # ================= DATABASE (RAILWAY READY) =================
 def get_conn():
     try:
-        url = st.secrets["mysql://root:vMwROQKsBFjqJAETPGsbaYOkgXevuzGS@trolley.proxy.rlwy.net:21939/railway"]
+        url = st.secrets["MYSQL_PUBLIC_URL"]
         result = urlparse(url)
 
         conn = mysql.connector.connect(
